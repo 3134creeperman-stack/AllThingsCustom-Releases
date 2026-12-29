@@ -249,7 +249,78 @@ class OrbitalCanvas(QWidget):
             p.drawEllipse(pos, rad, rad)
             p.setPen(QColor(255, 255, 255, int(255 * vis)))
             p.setFont(QFont("Segoe UI", int((10 if n["id"] == "core" else 8) * self.zoom), QFont.Bold))
-            p.drawText(QRectF(pos.x() - rad, pos.y() - rad, rad * 2, rad * 2), Qt.AlignCenter, n["title"])
+            short = n["title"].split()[0].upper()
+            p.drawText(QRectF(pos.x() - rad, pos.y() - rad, rad * 2, rad * 2), Qt.AlignCenter, short)
+            pill_w = max(86.0, len(n["title"]) * 7.2) * self.zoom
+            pill_h = 20.0 * self.zoom
+            pill_rect = QRectF(pos.x() - pill_w / 2.0, pos.y() + rad + 6.0 * self.zoom, pill_w, pill_h)
+            p.setBrush(QColor(5, 8, 18, int(215 * vis)))
+            p.setPen(QPen(col, 1.2))
+            p.drawRoundedRect(pill_rect, pill_h / 2.0, pill_h / 2.0)
+            p.setPen(QColor(255, 255, 255, int(255 * vis)))
+            p.setFont(QFont("Segoe UI", int(8.5 * self.zoom), QFont.Bold))
+            p.drawText(pill_rect, Qt.AlignCenter, n["title"])
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if self.drag_node and self.drag_node["id"] != "core":
+            if math.hypot(pos.x() - self.drag_start.x(), pos.y() - self.drag_start.y()) > 5:
+                self.moved = True
+                self.drag_pos = pos
+            return
+        prev = self.hovered_id
+        self.hovered_id = None
+        for n in reversed(self.win.nodes):
+            np = self.node_screen_pos(n)
+            if math.hypot(pos.x() - np.x(), pos.y() - np.y()) <= 42 * self.zoom:
+                self.hovered_id = n["id"]
+                break
+        if self.hovered_id and self.hovered_id != prev:
+            play_space_fx("hover")
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton: return
+        pos = event.position()
+        self.drag_start = pos
+        self.moved = False
+        for n in reversed(self.win.nodes):
+            np = self.node_screen_pos(n)
+            if math.hypot(pos.x() - np.x(), pos.y() - np.y()) <= 42 * self.zoom:
+                self.drag_node = n
+                return
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        occupied = {(n["gx"], n["gy"]): n for n in self.win.nodes}
+        for gx in range(-4, 5):
+            for gy in range(-3, 4):
+                if (gx, gy) in occupied or math.hypot(gx, gy) > 3.6: continue
+                adj = next((occupied[(ax, ay)] for ax, ay in ((gx+1,gy),(gx-1,gy),(gx,gy+1),(gx,gy-1)) if (ax, ay) in occupied), None)
+                if adj:
+                    sx, sy = cx + gx * self.step * self.zoom, cy + gy * self.step * self.zoom
+                    if math.hypot(pos.x() - sx, pos.y() - sy) <= 30 * self.zoom:
+                        self.forge_clicked.emit(gx, gy, adj)
+                        return
+
+    def mouseReleaseEvent(self, event):
+        if not self.drag_node: return
+        n = self.drag_node
+        self.drag_node = None
+        self.drag_pos = None
+        if self.moved and n["id"] != "core":
+            cx, cy = self.width() / 2.0, self.height() / 2.0
+            pos = event.position()
+            gx = max(-4, min(4, round((pos.x() - cx) / (self.step * self.zoom))))
+            gy = max(-3, min(3, round((pos.y() - cy) / (self.step * self.zoom))))
+            if (gx, gy) != (0, 0):
+                n["gx"], n["gy"] = gx, gy
+                self.win.save_json(NODES_FILE, self.win.nodes)
+                play_space_fx("snap")
+        else:
+            play_space_fx("modal")
+            self.node_clicked.emit(n)
+
+    def wheelEvent(self, event):
+        delta = 0.08 if event.angleDelta().y() > 0 else -0.08
+        self.zoom = max(0.6, min(1.6, self.zoom + delta))
 
 class MainWindow(QMainWindow):
     def __init__(self):
