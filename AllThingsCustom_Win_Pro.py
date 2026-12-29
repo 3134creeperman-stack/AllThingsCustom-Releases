@@ -297,7 +297,7 @@ class OrbitalCanvas(QWidget):
                 if adj:
                     sx, sy = cx + gx * self.step * self.zoom, cy + gy * self.step * self.zoom
                     if math.hypot(pos.x() - sx, pos.y() - sy) <= 30 * self.zoom:
-                        self.forge_clicked.emit(gx, gy, adj)
+                        self.win.open_forge(gx, gy, adj)
                         return
 
     def mouseReleaseEvent(self, event):
@@ -316,7 +316,7 @@ class OrbitalCanvas(QWidget):
                 play_space_fx("snap")
         else:
             play_space_fx("modal")
-            self.node_clicked.emit(n)
+            self.win.open_node(n)
 
     def wheelEvent(self, event):
         delta = 0.08 if event.angleDelta().y() > 0 else -0.08
@@ -401,11 +401,17 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(create); dlg.layout.addWidget(btn, alignment=Qt.AlignRight); dlg.exec()
 
     def open_node(self, n):
-        nid = n["id"]
-        dlg = HUDDialog(self, n["title"], "ORBITAL MODULE", n["color"])
+        try:
+            self._open_node_inner(n)
+        except Exception as e:
+            QMessageBox.warning(self, "Orbital HUD", f"Error opening {n.get('title', 'Node')}: {e}")
+
+    def _open_node_inner(self, n):
+        nid = n.get("id", "")
+        dlg = HUDDialog(self, n.get("title", "Node"), "ORBITAL MODULE", n.get("color", "#22D3EE"))
         if nid == "executables":
             lw = QListWidget()
-            for p in self.progs: lw.addItem(f"[{p['modeID'].upper()}] {p['name']}")
+            for p in self.progs: lw.addItem(f"[{p.get('modeID', 'shell').upper()}] {p.get('name', 'Program')}")
             out = QTextEdit(); out.setReadOnly(True); out.setMaximumHeight(140)
             dlg.layout.addWidget(lw); dlg.layout.addWidget(out)
             btn = QPushButton("Run Selected Executable")
@@ -414,10 +420,10 @@ class MainWindow(QMainWindow):
                 if row < 0: return
                 p = self.progs[row]; out.setText(f"Running {p['name']}...")
                 def w():
-                    if p["modeID"] == "typer": windows_human_type(p["content"]); res = "Typed text after 3s delay!"
-                    elif p["modeID"] == "ai": res = query_ollama(p["content"])
+                    if p.get("modeID") == "typer": windows_human_type(p.get("content", "")); res = "Typed text after 3s delay!"
+                    elif p.get("modeID") == "ai": res = query_ollama(p.get("content", ""))
                     else:
-                        r = subprocess.run(p["content"], shell=True, capture_output=True, text=True)
+                        r = subprocess.run(p.get("content", ""), shell=True, capture_output=True, text=True)
                         res = (r.stdout + r.stderr).strip() or "Completed."
                     out.append(res)
                 threading.Thread(target=w, daemon=True).start()
