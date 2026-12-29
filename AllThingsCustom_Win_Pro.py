@@ -1,0 +1,313 @@
+import os, sys, json, time, math, wave, struct, ctypes, subprocess, threading, urllib.request
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal, QObject
+from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QRadialGradient, QFont, QPainterPath
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QLineEdit, QTextEdit, QListWidget, QDialog, QFrame, QMessageBox, QComboBox
+)
+
+APP_VERSION = "1.1.0"
+REPO_SLUG = "3134creeperman-stack/AllThingsCustom-Releases"
+DATA_DIR = os.path.join(os.path.expanduser("~"), "HubOfAllThingsCustom")
+os.makedirs(DATA_DIR, exist_ok=True)
+PROGS_FILE = os.path.join(DATA_DIR, "programs.json")
+NODES_FILE = os.path.join(DATA_DIR, "nodes.json")
+TASKS_FILE = os.path.join(DATA_DIR, "tasks.json")
+STATE_FILE = os.path.join(DATA_DIR, "win_state.json")
+
+DEFAULT_PROGS = [
+    {"id": "w1", "name": "Focus Workspace Launcher", "modeID": "shell", "content": "start https://youtube.com notepad.exe\necho Focus workspace launched!"},
+    {"id": "w2", "name": "Clipboard Text Cleaner", "modeID": "shell", "content": "powershell -NoProfile -Command \"$t = Get-Clipboard; ($t -replace '\\s+', ' ').Trim() | Set-Clipboard; Write-Output 'Cleaned clipboard formatting!'\""},
+    {"id": "w3", "name": "Wi-Fi & IP Diagnostics", "modeID": "shell", "content": "powershell -NoProfile -Command \"Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.InterfaceAlias -notlike '*Loopback*'} | Select-Object InterfaceAlias, IPAddress; ping -n 2 1.1.1.1\""},
+    {"id": "w4", "name": "Auto-Typer Greeting Macro", "modeID": "typer", "content": "Hey! Just checking in—let me know when you are ready to hop on."},
+    {"id": "w5", "name": "AI Quick Note Summarizer", "modeID": "ai", "content": "Summarize the key action items from this text in 3 short bullet points:\n\n[Paste your notes here]"}
+]
+
+DEFAULT_NODES = [
+    {"id": "core",        "title": "Command Core",     "gx": 0,  "gy": 0,  "color": "#06B6D4", "parent": None},
+    {"id": "executables", "title": "Executables",      "gx": 0,  "gy": -1, "color": "#10B981", "parent": "core"},
+    {"id": "scratchpad",  "title": "Task Board",       "gx": 0,  "gy": -2, "color": "#10B981", "parent": "executables"},
+    {"id": "repository",  "title": "Repository",       "gx": 1,  "gy": -1, "color": "#8B5CF6", "parent": "core"},
+    {"id": "themes",      "title": "Themes",           "gx": 1,  "gy": 0,  "color": "#38BDF8", "parent": "core"},
+    {"id": "music",       "title": "Smart Music",      "gx": 2,  "gy": 0,  "color": "#38BDF8", "parent": "themes"},
+    {"id": "settings",    "title": "Custom Settings",  "gx": 0,  "gy": 1,  "color": "#EF4444", "parent": "core"},
+    {"id": "sysmon",      "title": "Resource Manager", "gx": 0,  "gy": 2,  "color": "#EF4444", "parent": "settings"},
+    {"id": "aichat",      "title": "AI Quick Chat",    "gx": -1, "gy": 0,  "color": "#2563EB", "parent": "core"},
+    {"id": "clipvault",   "title": "Clipboard Vault",  "gx": -2, "gy": 0,  "color": "#2563EB", "parent": "aichat"}
+]
+
+WORKSHOP_ITEMS = [
+    {"id": "r1", "kind": "NODE", "title": "AI Study & Quiz Tutor", "author": "Creeperman3134", "color": "#8B5CF6", "summary": "Custom AI node with instant topic explainer & quiz prompt."},
+    {"id": "r2", "kind": "EXECUTABLE", "title": "System Network Flush", "author": "Creeperman3134", "color": "#10B981", "summary": "Flushes Windows DNS resolver cache & tests ping latency.", "modeID": "shell", "content": "ipconfig /flushdns && ping -n 3 1.1.1.1"},
+    {"id": "r3", "kind": "THEME", "title": "Cyberpunk Neon Palette", "author": "Creeperman3134", "color": "#EC4899", "summary": "High-contrast neon magenta & cyan orbital backdrop."}
+]
+
+def play_space_fx(kind="hover"):
+    if sys.platform != "win32": return
+    def _synth():
+        try:
+            import winsound
+            sr = 22050
+            dur = 0.05 if kind == "hover" else (0.11 if kind == "snap" else 0.18)
+            f0, f1 = (920, 1180) if kind == "hover" else ((520, 880) if kind == "snap" else (440, 880))
+            n = int(sr * dur)
+            frames = bytearray()
+            for i in range(n):
+                t = i / sr
+                env = min(1.0, t * 80) * max(0.0, 1.0 - t / dur)
+                freq = f0 + (f1 - f0) * (t / dur)
+                val = int(14000 * env * math.sin(2 * math.pi * freq * t))
+                frames += struct.pack("<h", val)
+            wav_path = os.path.join(DATA_DIR, f"fx_{kind}.wav")
+            with wave.open(wav_path, "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(frames)
+            winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        except Exception:
+            pass
+    threading.Thread(target=_synth, daemon=True).start()
+
+def windows_human_type(text):
+    time.sleep(3.0)
+    if sys.platform != "win32": return
+    user32 = ctypes.windll.user32
+    for ch in text:
+        if ch == "\n":
+            user32.keybd_event(0x0D, 0, 0, 0); user32.keybd_event(0x0D, 0, 2, 0)
+        else:
+            vk = user32.VkKeyScanW(ord(ch))
+            if vk != -1:
+                shift, code = (vk >> 8) & 1, vk & 0xFF
+                if shift: user32.keybd_event(0x10, 0, 0, 0)
+                user32.keybd_event(code, 0, 0, 0); user32.keybd_event(code, 0, 2, 0)
+                if shift: user32.keybd_event(0x10, 0, 2, 0)
+        time.sleep(0.018)
+
+def query_ollama(prompt, model="qwen2.5-coder:3b"):
+    try:
+        host = "127.0.0.1:11434"
+        req = urllib.request.Request(
+            "http://" + host + "/api/generate",
+            data=json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8")).get("response", "No response.")
+    except Exception as e:
+        return f"Ollama offline or not installed ({e}). Install Ollama to enable local AI."
+
+class GitHubUpdater(QObject):
+    update_found = Signal(str, str)
+    install_status = Signal(str)
+
+    def check_now(self):
+        def _worker():
+            try:
+                api_url = "https://api." + f"https://github.com{REPO_SLUG}/releases/latest"
+                req = urllib.request.Request(api_url, headers={"User-Agent": "AllThingsCustom-Win"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                tag = data.get("tag_name", "").lstrip("v")
+                if tag and tag != APP_VERSION:
+                    for asset in data.get("assets", []):
+                        name = asset.get("name", "")
+                        if name.endswith(".exe") or name.endswith(".pyw"):
+                            self.update_found.emit(tag, asset.get("browser_download_url", ""))
+                            return
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def install_update(self, download_url):
+        def _worker():
+            try:
+                self.install_status.emit("Downloading update...")
+                target_exe = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
+                tmp_path = target_exe + ".new"
+                urllib.request.urlretrieve(download_url, tmp_path)
+                if getattr(sys, "frozen", False) and sys.platform == "win32":
+                    bat = os.path.join(DATA_DIR, "apply_win_update.bat")
+                    with open(bat, "w") as f:
+                        f.write(f'@echo off\ntimeout /t 2 /nobreak >nul\nmove /y "{tmp_path}" "{target_exe}"\nstart "" "{target_exe}"\ndel "%~f0"\n')
+                    subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
+                else:
+                    os.replace(tmp_path, target_exe)
+                    subprocess.Popen([sys.executable, target_exe])
+                os._exit(0)
+            except Exception as e:
+                self.install_status.emit(f"Update failed: {e}")
+        threading.Thread(target=_worker, daemon=True).start()
+
+class OrbitalCanvas(QWidget):
+    node_clicked = Signal(dict)
+    forge_clicked = Signal(int, int, dict)
+
+    def __init__(self, parent_win):
+        super().__init__(parent_win)
+        self.win = parent_win
+        self.setMouseTracking(True)
+        self.zoom = 1.0
+        self.step = 135.0
+        self.phase = 0.0
+        self.reveal_t = 0.0
+        self.hovered_id = None
+        self.drag_node = None
+        self.drag_pos = None
+        self.moved = False
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(30)
+
+    def tick(self):
+        self.phase += 0.14
+        if self.reveal_t < 1.5:
+            self.reveal_t = min(1.5, self.reveal_t + 0.03)
+        self.update()
+
+    def node_screen_pos(self, n):
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self.drag_node and self.drag_node["id"] == n["id"] and self.drag_pos:
+            return self.drag_pos
+        return QPointF(cx + n["gx"] * self.step * self.zoom, cy + n["gy"] * self.step * self.zoom)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        cx, cy = w / 2.0, h / 2.0
+
+        grad = QRadialGradient(cx, cy, max(w, h) * 0.75)
+        grad.setColorAt(0.0, QColor(self.win.bg_inner))
+        grad.setColorAt(1.0, QColor(self.win.bg_outer))
+        p.fillRect(self.rect(), QBrush(grad))
+
+        for r in (self.step * self.zoom, self.step * 2 * self.zoom):
+            p.setPen(QPen(QColor(255, 255, 255, 22), 1.2, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), r, r)
+
+        occupied = {(n["gx"], n["gy"]): n for n in self.win.nodes}
+        lattice_alpha = int(min(1.0, max(0.0, (self.reveal_t - 0.85) / 0.55)) * 255)
+        if lattice_alpha > 4:
+            for gx in range(-4, 5):
+                for gy in range(-3, 4):
+                    if (gx, gy) in occupied or math.hypot(gx, gy) > 3.6: continue
+                    adj = next((occupied[(ax, ay)] for ax, ay in [(gx+1,gy),(gx-1,gy),(gx,gy+1),(gx,gy-1)] if (ax, ay) in occupied), None)
+                    sx, sy = cx + gx * self.step * self.zoom, cy + gy * self.step * self.zoom
+                    rad = (28 if adj else 20) * self.zoom
+                    col = QColor(adj["color"]) if adj else QColor(255, 255, 255, 35)
+                    col.setAlpha(int(lattice_alpha * (0.75 if adj else 0.16)))
+                    p.setPen(QPen(col, 1.8 if adj else 1.0, Qt.SolidLine if adj else Qt.DashLine))
+                    p.setBrush(QColor(0, 0, 0, int(lattice_alpha * 0.45)))
+                    p.drawEllipse(QPointF(sx, sy), rad, rad)
+                    if adj:
+                        p.setFont(QFont("Consolas", int(13 * self.zoom), QFont.Bold))
+                        p.drawText(QRectF(sx - rad, sy - rad, rad * 2, rad * 2), Qt.AlignCenter, "+")
+
+        node_map = {n["id"]: n for n in self.win.nodes}
+        for idx, n in enumerate(self.win.nodes):
+            if not n.get("parent") or n["parent"] not in node_map: continue
+            prog = min(1.0, max(0.0, (self.reveal_t - idx * 0.08) / 0.35))
+            if prog <= 0.01: continue
+            p1 = self.node_screen_pos(node_map[n["parent"]])
+            p2_full = self.node_screen_pos(n)
+            p2 = QPointF(p1.x() + (p2_full.x() - p1.x()) * prog, p1.y() + (p2_full.y() - p1.y()) * prog)
+            col = QColor(n["color"])
+            if n["id"] == "repository":
+                p.setPen(QPen(QColor(139, 92, 246, 95), 8))
+                p.drawLine(p1, p2)
+                dx, dy = p2_full.x() - p1.x(), p2_full.y() - p1.y()
+                ln = max(1.0, math.hypot(dx, dy))
+                ux, uy = -dy / ln, dx / ln
+                pa, pb = QPainterPath(), QPainterPath()
+                for s in range(32):
+                    f = (s / 31.0) * prog
+                    wave = math.sin(f * math.pi * 6 - self.phase) * 8 * self.zoom
+                    bx, by = p1.x() + dx * f, p1.y() + dy * f
+                    pt_a, pt_b = QPointF(bx + ux * wave, by + uy * wave), QPointF(bx - ux * wave, by - uy * wave)
+                    if s == 0: pa.moveTo(pt_a); pb.moveTo(pt_b)
+                    else: pa.lineTo(pt_a); pb.lineTo(pt_b)
+                p.setPen(QPen(QColor("#A78BFA"), 2.4)); p.drawPath(pa)
+                p.setPen(QPen(QColor("#FFFFFF"), 1.8)); p.drawPath(pb)
+            else:
+                p.setPen(QPen(col, 2.6))
+                p.drawLine(p1, p2)
+
+        for idx, n in enumerate(self.win.nodes):
+            vis = 1.0 if n["id"] == "core" else min(1.0, max(0.0, (self.reveal_t - idx * 0.08 - 0.15) / 0.25))
+            if vis <= 0.02: continue
+            pos = self.node_screen_pos(n)
+            rad = (46 if n["id"] == "core" else 35) * self.zoom
+            col = QColor(n["color"])
+            hov = (self.hovered_id == n["id"])
+            glow = QRadialGradient(pos, rad * 1.45)
+            c_glow = QColor(col); c_glow.setAlpha(int((140 if hov else 85) * vis))
+            glow.setColorAt(0.0, c_glow); glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.setBrush(QBrush(glow)); p.setPen(Qt.NoPen)
+            p.drawEllipse(pos, rad * 1.45, rad * 1.45)
+            p.setBrush(QColor(15, 23, 42, int(245 * vis)))
+            p.setPen(QPen(QColor("#FFFFFF") if hov else col, 3.0 if hov else 2.2))
+            p.drawEllipse(pos, rad, rad)
+            p.setPen(QColor(255, 255, 255, int(255 * vis)))
+            p.setFont(QFont("Segoe UI", int((10 if n["id"] == "core" else 8) * self.zoom), QFont.Bold))
+            p.drawText(QRectF(pos.x() - rad, pos.y() - rad, rad * 2, rad * 2), Qt.AlignCenter, n["title"])
+
+    def open_node(self, n):
+        nid = n["id"]
+        dlg = HUDDialog(self, n["title"], "ORBITAL MODULE", n["color"])
+        if nid == "executables":
+            lw = QListWidget()
+            for p in self.progs: lw.addItem(f"[{p['modeID'].upper()}] {p['name']}")
+            out = QTextEdit(); out.setReadOnly(True); out.setMaximumHeight(140)
+            dlg.layout.addWidget(lw); dlg.layout.addWidget(out)
+            btn = QPushButton("Run Selected Executable")
+            def run_p():
+                row = lw.currentRow()
+                if row < 0: return
+                p = self.progs[row]; out.setText(f"Running {p['name']}...")
+                def w():
+                    if p["modeID"] == "typer": windows_human_type(p["content"]); res = "Typed text after 3s delay!"
+                    elif p["modeID"] == "ai": res = query_ollama(p["content"])
+                    else:
+                        r = subprocess.run(p["content"], shell=True, capture_output=True, text=True)
+                        res = (r.stdout + r.stderr).strip() or "Completed."
+                    out.append(res)
+                threading.Thread(target=w, daemon=True).start()
+            btn.clicked.connect(run_p); dlg.layout.addWidget(btn, alignment=Qt.AlignRight)
+        elif nid == "repository":
+            for it in WORKSHOP_ITEMS:
+                row = QHBoxLayout()
+                lbl = QLabel(f"[{it['kind']}] {it['title']} - {it['summary']}"); lbl.setWordWrap(True)
+                b = QPushButton("Download")
+                def dl(item=it):
+                    if item["kind"] == "EXECUTABLE":
+                        self.progs.append({"id": f"r_{int(time.time())}", "name": item["title"], "modeID": item.get("modeID", "shell"), "content": item.get("content", "")})
+                        self.save_json(PROGS_FILE, self.progs)
+                    elif item["kind"] == "THEME":
+                        self.bg_inner, self.bg_outer = "#26103D", "#0B0414"
+                    QMessageBox.information(dlg, "Repository", f"Installed '{item['title']}'!")
+                b.clicked.connect(dl); row.addWidget(lbl, 1); row.addWidget(b); dlg.layout.addLayout(row)
+        elif nid == 'themes':
+            for nm, i, o in [('Deep Nebula','#1A223B','#060913'),('Cyberpunk Violet','#26103D','#0B0414'),('Emerald Matrix','#0C2E1E','#030F08')]:
+                b = QPushButton(f'Apply {nm}'); b.clicked.connect(lambda _, x=i, y=o: setattr(self,'bg_inner',x) or setattr(self,'bg_outer',y)); dlg.layout.addWidget(b)
+        elif nid in ('aichat', 'core'):
+            c = QTextEdit(); c.setReadOnly(True); c.setText('Local Ollama Neural Link Ready.\n')
+            inp = QLineEdit(); inp.setPlaceholderText('Ask Ollama...'); s = QPushButton('Send')
+            def ask():
+                q = inp.text().strip()
+                if q: inp.clear(); c.append(f'\n> {q}\nThinking...'); threading.Thread(target=lambda: c.append(query_ollama(q)+'\n'), daemon=True).start()
+            s.clicked.connect(ask); dlg.layout.addWidget(c); dlg.layout.addWidget(inp); dlg.layout.addWidget(s)
+        elif nid == 'scratchpad':
+            lw = QListWidget(); [lw.addItem(f"[{'x' if t['done'] else ' '}] {t['title']}") for t in self.tasks]
+            inp = QLineEdit(); inp.setPlaceholderText('Add task...'); a = QPushButton('Add')
+            def add_t():
+                if inp.text().strip(): self.tasks.append({'title':inp.text().strip(),'done':False}); self.save_json(TASKS_FILE,self.tasks); lw.addItem(f'[ ] {inp.text().strip()}'); inp.clear()
+            a.clicked.connect(add_t); dlg.layout.addWidget(lw); dlg.layout.addWidget(inp); dlg.layout.addWidget(a)
+        elif nid == 'clipvault':
+            b = QTextEdit(); b.setReadOnly(True); b.setText(QApplication.clipboard().text() or '(Empty)'); dlg.layout.addWidget(b)
+        elif nid in ('sysmon', 'settings'):
+            b = QTextEdit(); b.setReadOnly(True); b.setText(f'AllThingsCustom Windows Edition v{APP_VERSION}\nGitHub Auto-Update Active'); dlg.layout.addWidget(b)
+        elif n.get('cmd'):
+            b = QTextEdit(); b.setReadOnly(True); r = subprocess.run(n['cmd'], shell=True, capture_output=True, text=True); b.setText((r.stdout+r.stderr).strip() or 'Done.'); dlg.layout.addWidget(b)
+        dlg.exec()
+if __name__ == '__main__':
+    app = QApplication(sys.argv); w = MainWindow(); w.show(); sys.exit(app.exec())

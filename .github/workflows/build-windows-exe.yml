@@ -1,0 +1,29 @@
+name: Build Windows EXE
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install PySide6 pyinstaller
+      - run: pyinstaller --onefile --windowed --name AllThingsCustom_Windows AllThingsCustom_Win_Pro.py
+      - name: Attach EXE to Latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = gh release list --limit 1 --json tagName --jq ".[0].tagName"
+          if (-not $tag) {
+            gh release create v1.1.0 dist/AllThingsCustom_Windows.exe --title "v1.1.0" --notes "Windows & Mac Orbital HUD Release"
+          } else {
+            gh release upload $tag dist/AllThingsCustom_Windows.exe --clobber
+          }
