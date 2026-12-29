@@ -251,6 +251,84 @@ class OrbitalCanvas(QWidget):
             p.setFont(QFont("Segoe UI", int((10 if n["id"] == "core" else 8) * self.zoom), QFont.Bold))
             p.drawText(QRectF(pos.x() - rad, pos.y() - rad, rad * 2, rad * 2), Qt.AlignCenter, n["title"])
 
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"AllThingsCustom // Orbital HUD v{APP_VERSION}")
+        self.resize(1200, 800)
+        self.bg_inner, self.bg_outer = "#1A223B", "#060913"
+        self.nodes = self.load_json(NODES_FILE, DEFAULT_NODES)
+        self.progs = self.load_json(PROGS_FILE, DEFAULT_PROGS)
+        self.tasks = self.load_json(TASKS_FILE, list(({"title": "Explore Directional Color Branches", "done": False},)))
+        self.state = self.load_json(STATE_FILE, {"toured": False, "ver": ""})
+        self.update_url = ""
+        root = QWidget(); self.setCentralWidget(root)
+        vbox = QVBoxLayout(root); vbox.setContentsMargins(0, 0, 0, 0); vbox.setSpacing(0)
+        bar = QFrame(); bar.setStyleSheet("background-color: #080C18; border-bottom: 1px solid #1E293B;")
+        hbox = QHBoxLayout(bar); hbox.setContentsMargins(14, 8, 14, 8)
+        lbl = QLabel(f"ALLTHINGSCUSTOM // ORBITAL HUD  v{APP_VERSION}")
+        lbl.setStyleSheet("color: #22D3EE; font-family: 'Consolas'; font-weight: bold;")
+        hbox.addWidget(lbl)
+        self.upd_btn = QPushButton("UPDATE AVAILABLE - Install Now")
+        self.upd_btn.setStyleSheet("background-color: #10B981; color: #04120B; font-weight: bold; padding: 5px 12px; border-radius: 10px;")
+        self.upd_btn.hide(); self.upd_btn.clicked.connect(self.trigger_update); hbox.addWidget(self.upd_btn); hbox.addStretch()
+        for t, fn in (("Fit 100%", self.fit_map), ("Balance", self.balance_map), ("Tutorial", self.open_tutorial)):
+            b = QPushButton(t); b.setStyleSheet("background-color: #1E293B; color: #E2E8F0; padding: 5px 12px; border-radius: 6px;")
+            b.clicked.connect(fn); hbox.addWidget(b)
+        vbox.addWidget(bar)
+        self.canvas = OrbitalCanvas(self); self.canvas.node_clicked.connect(self.open_node); self.canvas.forge_clicked.connect(self.open_forge)
+        vbox.addWidget(self.canvas, 1)
+        self.updater = GitHubUpdater(); self.updater.update_found.connect(self.on_update_found); self.updater.check_now()
+        if not self.state.get("toured") or self.state.get("ver") != APP_VERSION:
+            QTimer.singleShot(900, self.open_tutorial)
+
+    def load_json(self, path, fallback):
+        if os.path.exists(path):
+            try: return json.load(open(path, "r", encoding="utf-8"))
+            except Exception: pass
+        return json.loads(json.dumps(fallback))
+
+    def save_json(self, path, data):
+        json.dump(data, open(path, "w", encoding="utf-8"), indent=2)
+
+    def on_update_found(self, tag, url):
+        self.update_url = url; self.upd_btn.setText(f"UPDATE AVAILABLE: v{tag} - Install Now"); self.upd_btn.show()
+
+    def trigger_update(self):
+        if self.update_url: self.upd_btn.setEnabled(False); self.updater.install_update(self.update_url)
+
+    def fit_map(self): self.canvas.zoom = 1.0
+
+    def balance_map(self):
+        self.nodes = json.loads(json.dumps(DEFAULT_NODES)); self.save_json(NODES_FILE, self.nodes); self.canvas.reveal_t = 0.0; play_space_fx("snap")
+
+    def open_tutorial(self):
+        self.state["toured"] = True; self.state["ver"] = APP_VERSION; self.save_json(STATE_FILE, self.state)
+        dlg = HUDDialog(self, "Interactive Orbital Walkthrough", "4-STEP TOUR", "#06B6D4"); dlg.resize(540, 260)
+        steps = (
+            ("STEP 1 OF 4 // COMMAND CORE", "Command Core sits at the center. Click it anytime to chat with local Ollama AI or check updates."),
+            ("STEP 2 OF 4 // DIRECTIONAL BRANCHES", "Green (Up) = Executables & Tasks. Light Blue (Right) = Themes & Music. Red (Down) = Settings & Resources. Dark Blue (Left) = AI Chat & Clipboard."),
+            ("STEP 3 OF 4 // SKILL-TREE LATTICE", "Click any glowing (+) slot next to an active node to forge custom AI or PowerShell nodes."),
+            ("STEP 4 OF 4 // ORBITAL REPOSITORY", "Click Repository on the upper-right violet double-helix branch to download community creations.")
+        )
+        step_num = list((0,)); tl = QLabel(steps[0][0]); bl = QLabel(steps[0][1]); bl.setWordWrap(True)
+        dlg.layout.addWidget(tl); dlg.layout.addWidget(bl); dlg.layout.addStretch()
+        nxt = QPushButton("Next Step")
+        def adv():
+            if step_num[0] < 3: step_num[0] += 1; tl.setText(steps[step_num[0]][0]); bl.setText(steps[step_num[0]][1]); nxt.setText("Finish Tour" if step_num[0] == 3 else "Next Step")
+            else: dlg.accept()
+        nxt.clicked.connect(adv); dlg.layout.addWidget(nxt, alignment=Qt.AlignRight); dlg.exec()
+
+    def open_forge(self, gx, gy, parent):
+        dlg = HUDDialog(self, "Node Forge", "IGNITE NEW SKILL-TREE NODE", parent["color"]); dlg.resize(440, 260)
+        ni = QLineEdit("Custom Action"); ci = QLineEdit("echo Node activated!")
+        dlg.layout.addWidget(QLabel("Node Title:")); dlg.layout.addWidget(ni); dlg.layout.addWidget(QLabel("Command Payload:")); dlg.layout.addWidget(ci)
+        btn = QPushButton("Ignite Node")
+        def create():
+            self.nodes.append({"id": f"custom_{int(time.time())}", "title": ni.text().strip() or "Custom", "gx": gx, "gy": gy, "color": parent["color"], "parent": parent["id"], "cmd": ci.text()})
+            self.save_json(NODES_FILE, self.nodes); play_space_fx("snap"); dlg.accept()
+        btn.clicked.connect(create); dlg.layout.addWidget(btn, alignment=Qt.AlignRight); dlg.exec()
+
     def open_node(self, n):
         nid = n["id"]
         dlg = HUDDialog(self, n["title"], "ORBITAL MODULE", n["color"])
