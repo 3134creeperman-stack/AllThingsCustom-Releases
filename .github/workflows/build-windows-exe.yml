@@ -17,13 +17,17 @@ jobs:
           python-version: '3.12'
       - run: pip install PySide6 pyinstaller
       - run: pyinstaller --onefile --windowed --name AllThingsCustom_Windows AllThingsCustom_Win_Pro.py
-      - name: Attach EXE to Latest Release
+      - name: Attach EXE & Hide Previous Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = gh release list --limit 1 --json tagName --jq ".[0].tagName"
-          if (-not $tag) {
-            gh release create v1.1.0 dist/AllThingsCustom_Windows.exe --title "v1.1.0" --notes "Windows & Mac Orbital HUD Release"
+          $releases = gh release list --limit 20 --json tagName | ConvertFrom-Json
+          if ($releases.Count -eq 0) {
+            gh release create v1.1.0 dist/AllThingsCustom_Windows.exe --title "v1.1.0" --notes "Latest Windows & Mac Orbital HUD Release"
           } else {
-            gh release upload $tag dist/AllThingsCustom_Windows.exe --clobber
+            $latest = $releases[0].tagName
+            gh release upload $latest dist/AllThingsCustom_Windows.exe --clobber
+            foreach ($r in $releases | Select-Object -Skip 1) {
+              gh release edit $r.tagName --draft
+            }
           }
