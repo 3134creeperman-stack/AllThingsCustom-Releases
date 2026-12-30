@@ -410,59 +410,60 @@ class MainWindow(QMainWindow):
         nid = n.get("id", "")
         dlg = HUDDialog(self, n.get("title", "Node"), "ORBITAL MODULE", n.get("color", "#22D3EE"))
         if nid == "executables":
-            lw = QListWidget()
-            for p in self.progs: lw.addItem(f"[{p.get('modeID', 'shell').upper()}] {p.get('name', 'Program')}")
-            out = QTextEdit(); out.setReadOnly(True); out.setMaximumHeight(140)
-            dlg.layout.addWidget(lw); dlg.layout.addWidget(out)
-            btn = QPushButton("Run Selected Executable")
-            def run_p():
-                row = lw.currentRow()
-                if row < 0: return
-                p = self.progs[row]; out.setText(f"Running {p['name']}...")
-                def w():
-                    if p.get("modeID") == "typer": windows_human_type(p.get("content", "")); res = "Typed text after 3s delay!"
-                    elif p.get("modeID") == "ai": res = query_ollama(p.get("content", ""))
-                    else:
-                        r = subprocess.run(p.get("content", ""), shell=True, capture_output=True, text=True)
-                        res = (r.stdout + r.stderr).strip() or "Completed."
-                    out.append(res)
-                threading.Thread(target=w, daemon=True).start()
-            btn.clicked.connect(run_p); dlg.layout.addWidget(btn, alignment=Qt.AlignRight)
+            win_modals.build_executables_ui(self, dlg, PROGS_FILE, windows_human_type, query_ollama)
         elif nid == "repository":
-            for it in WORKSHOP_ITEMS:
-                row = QHBoxLayout()
-                lbl = QLabel(f"[{it['kind']}] {it['title']} - {it['summary']}"); lbl.setWordWrap(True)
-                b = QPushButton("Download")
-                def dl(item=it):
-                    if item["kind"] == "EXECUTABLE":
-                        self.progs.append({"id": f"r_{int(time.time())}", "name": item["title"], "modeID": item.get("modeID", "shell"), "content": item.get("content", "")})
-                        self.save_json(PROGS_FILE, self.progs)
-                    elif item["kind"] == "THEME":
-                        self.bg_inner, self.bg_outer = "#26103D", "#0B0414"
-                    QMessageBox.information(dlg, "Repository", f"Installed '{item['title']}'!")
-                b.clicked.connect(dl); row.addWidget(lbl, 1); row.addWidget(b); dlg.layout.addLayout(row)
-        elif nid == 'themes':
-            for nm, i, o in [('Deep Nebula','#1A223B','#060913'),('Cyberpunk Violet','#26103D','#0B0414'),('Emerald Matrix','#0C2E1E','#030F08')]:
-                b = QPushButton(f'Apply {nm}'); b.clicked.connect(lambda _, x=i, y=o: setattr(self,'bg_inner',x) or setattr(self,'bg_outer',y)); dlg.layout.addWidget(b)
-        elif nid in ('aichat', 'core'):
-            c = QTextEdit(); c.setReadOnly(True); c.setText('Local Ollama Neural Link Ready.\n')
-            inp = QLineEdit(); inp.setPlaceholderText('Ask Ollama...'); s = QPushButton('Send')
+            win_modals.build_repository_ui(self, dlg, PROGS_FILE, NODES_FILE, WORKSHOP_ITEMS)
+        elif nid == "themes":
+            win_modals.build_themes_ui(self, dlg, query_ollama)
+        elif nid == "music":
+            win_modals.build_music_ui(dlg, query_ollama)
+        elif nid in ("aichat", "core"):
+            chat = QTextEdit(); chat.setReadOnly(True); chat.setText("Local Ollama Neural Link Ready (127.0.0.1:11434).\n")
+            inp = QLineEdit(); inp.setPlaceholderText("Ask Ollama anything..."); send = QPushButton("Send")
             def ask():
                 q = inp.text().strip()
-                if q: inp.clear(); c.append(f'\n> {q}\nThinking...'); threading.Thread(target=lambda: c.append(query_ollama(q)+'\n'), daemon=True).start()
-            s.clicked.connect(ask); dlg.layout.addWidget(c); dlg.layout.addWidget(inp); dlg.layout.addWidget(s)
-        elif nid == 'scratchpad':
-            lw = QListWidget(); [lw.addItem(f"[{'x' if t['done'] else ' '}] {t['title']}") for t in self.tasks]
-            inp = QLineEdit(); inp.setPlaceholderText('Add task...'); a = QPushButton('Add')
+                if not q: return
+                inp.clear(); chat.append(f"\n> {q}\nThinking...")
+                threading.Thread(target=lambda: chat.append(query_ollama(q) + "\n"), daemon=True).start()
+            send.clicked.connect(ask); dlg.layout.addWidget(chat); dlg.layout.addWidget(inp); dlg.layout.addWidget(send, alignment=Qt.AlignRight)
+        elif nid == "scratchpad":
+            lw = QListWidget()
+            for t in self.tasks: lw.addItem(f"[{'x' if t['done'] else ' '}] {t['title']}")
+            inp = QLineEdit(); inp.setPlaceholderText("Add new task..."); add = QPushButton("Add Task")
             def add_t():
-                if inp.text().strip(): self.tasks.append({'title':inp.text().strip(),'done':False}); self.save_json(TASKS_FILE,self.tasks); lw.addItem(f'[ ] {inp.text().strip()}'); inp.clear()
-            a.clicked.connect(add_t); dlg.layout.addWidget(lw); dlg.layout.addWidget(inp); dlg.layout.addWidget(a)
-        elif nid == 'clipvault':
-            b = QTextEdit(); b.setReadOnly(True); b.setText(QApplication.clipboard().text() or '(Empty)'); dlg.layout.addWidget(b)
-        elif nid in ('sysmon', 'settings'):
-            b = QTextEdit(); b.setReadOnly(True); b.setText(f'AllThingsCustom Windows Edition v{APP_VERSION}\nGitHub Auto-Update Active'); dlg.layout.addWidget(b)
-        elif n.get('cmd'):
-            b = QTextEdit(); b.setReadOnly(True); r = subprocess.run(n['cmd'], shell=True, capture_output=True, text=True); b.setText((r.stdout+r.stderr).strip() or 'Done.'); dlg.layout.addWidget(b)
+                if inp.text().strip():
+                    self.tasks.append({"title": inp.text().strip(), "done": False}); self.save_json(TASKS_FILE, self.tasks)
+                    lw.addItem(f"[ ] {inp.text().strip()}"); inp.clear()
+            def toggle_t(row):
+                if 0 <= row < len(self.tasks):
+                    self.tasks[row]["done"] = not self.tasks[row]["done"]; self.save_json(TASKS_FILE, self.tasks)
+                    lw.item(row).setText(f"[{'x' if self.tasks[row]['done'] else ' '}] {self.tasks[row]['title']}")
+            lw.itemDoubleClicked.connect(lambda _: toggle_t(lw.currentRow()))
+            add.clicked.connect(add_t); dlg.layout.addWidget(lw); dlg.layout.addWidget(inp); dlg.layout.addWidget(add, alignment=Qt.AlignRight)
+        elif nid == "clipvault":
+            box = QTextEdit(); box.setReadOnly(True); box.setText(QApplication.clipboard().text() or "(Clipboard empty)")
+            cp_btn = QPushButton("Copy Back to Clipboard")
+            cp_btn.clicked.connect(lambda: QApplication.clipboard().setText(box.toPlainText()))
+            dlg.layout.addWidget(box); dlg.layout.addWidget(cp_btn, alignment=Qt.AlignRight)
+        elif nid in ("sysmon", "settings"):
+            box = QTextEdit(); box.setReadOnly(True)
+            info = subprocess.run('systeminfo | findstr /B /C:"OS Name" /C:"System Boot Time" /C:"Total Physical Memory"', shell=True, capture_output=True, text=True).stdout
+            box.setText((info or "Windows Telemetry Active") + f"\nVersion: v{APP_VERSION}\nGitHub Auto-Update: Enabled (3134creeperman-stack/AllThingsCustom-Releases)")
+            tut_btn = QPushButton("Launch Interactive Tutorial"); tut_btn.clicked.connect(lambda: (dlg.accept(), self.open_tutorial()))
+            dlg.layout.addWidget(box); dlg.layout.addWidget(tut_btn, alignment=Qt.AlignRight)
+        elif n.get("cmd"):
+            box = QTextEdit(); box.setReadOnly(True)
+            r = subprocess.run(n["cmd"], shell=True, capture_output=True, text=True)
+            box.setText((r.stdout + r.stderr).strip() or "Executed.")
+            del_btn = QPushButton("Delete Custom Node")
+            def del_node():
+                self.nodes = [x for x in self.nodes if x["id"] != nid]; self.save_json(NODES_FILE, self.nodes); dlg.accept()
+            del_btn.clicked.connect(del_node)
+            dlg.layout.addWidget(box); dlg.layout.addWidget(del_btn, alignment=Qt.AlignRight)
         dlg.exec()
-if __name__ == '__main__':
-    app = QApplication(sys.argv); w = MainWindow(); w.show(); sys.exit(app.exec())
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    w = MainWindow()
+    w.show()
+    sys.exit(app.exec())
